@@ -45,19 +45,9 @@ LV_IMG_DECLARE(bt_no_signal);
 LV_IMG_DECLARE(bt_unbonded);
 LV_IMG_DECLARE(usb);
 LV_IMG_DECLARE(bolt);
-LV_IMG_DECLARE(control_0);
-LV_IMG_DECLARE(control_white_0);
-LV_IMG_DECLARE(shift_0);
-LV_IMG_DECLARE(shift_white_0);
-LV_IMG_DECLARE(alt_0);
-LV_IMG_DECLARE(alt_white_0);
-LV_IMG_DECLARE(win_0);
-LV_IMG_DECLARE(win_white_0);
 LV_IMG_DECLARE(static_image);
 
-static const lv_img_dsc_t *mod_normal[4] = {&control_0, &shift_0, &alt_0, &win_0};
-static const lv_img_dsc_t *mod_active[4] = {&control_white_0, &shift_white_0, &alt_white_0,
-                                            &win_white_0};
+static const char mod_letter[4] = {'C', 'S', 'A', 'G'};
 
 struct f40_state {
     enum zmk_transport transport;
@@ -74,6 +64,33 @@ struct f40_state {
 static struct f40_state st;
 static lv_color_t cbuf[SCR_W * SCR_H];
 static lv_obj_t *canvas;
+
+/* Draw text twice, 1px apart, to get 2px strokes (reads better on the OLED). */
+static void draw_bold(int x, int y, int max_w, lv_draw_label_dsc_t *dsc, const char *txt) {
+    lv_canvas_draw_text(canvas, x, y, max_w, dsc, txt);
+    lv_canvas_draw_text(canvas, x + 1, y, max_w, dsc, txt);
+}
+
+static void draw_mod_box(int x, int y, char letter, bool on) {
+    lv_draw_rect_dsc_t fg, bg;
+    lv_draw_rect_dsc_init(&fg);
+    fg.bg_color = COL_FG;
+    lv_draw_rect_dsc_init(&bg);
+    bg.bg_color = COL_BG;
+
+    lv_canvas_draw_rect(canvas, x, y, 13, 14, &fg);
+    if (!on) {
+        lv_canvas_draw_rect(canvas, x + 1, y + 1, 11, 12, &bg);
+    }
+
+    lv_draw_label_dsc_t l;
+    lv_draw_label_dsc_init(&l);
+    l.color = on ? COL_BG : COL_FG;
+    l.font = &pixel_operator_mono_16;
+    l.align = LV_TEXT_ALIGN_LEFT;
+    char t[2] = {letter, '\0'};
+    draw_bold(x + 3, y + 1, 10, &l, t);
+}
 
 static void draw_battery(int x, int y) {
     lv_draw_rect_dsc_t fg, bg;
@@ -112,19 +129,24 @@ static void draw(void) {
     lv_canvas_fill_bg(canvas, COL_BG, LV_OPA_COVER);
 
     /* Top row (y 0..15): output icon, profile number, WPM, battery. */
+    int icon_w;
     if (st.transport == ZMK_TRANSPORT_USB) {
         lv_canvas_draw_img(canvas, 0, 2, &usb, &img);
+        icon_w = usb.header.w;
     } else if (!st.bonded) {
         lv_canvas_draw_img(canvas, 0, 0, &bt_unbonded, &img);
+        icon_w = bt_unbonded.header.w;
     } else if (st.connected) {
         lv_canvas_draw_img(canvas, 0, 0, &bt, &img);
+        icon_w = bt.header.w;
     } else {
         lv_canvas_draw_img(canvas, 0, 0, &bt_no_signal, &img);
+        icon_w = bt_no_signal.header.w;
     }
 
     char text[16];
     snprintf(text, sizeof(text), "%d", st.profile + 1);
-    lv_canvas_draw_text(canvas, 26, 1, 12, &lbl, text);
+    lv_canvas_draw_text(canvas, icon_w + 3, 1, 12, &lbl, text);
 
     snprintf(text, sizeof(text), "%3d WPM", st.wpm > 999 ? 999 : st.wpm);
     lv_canvas_draw_text(canvas, 40, 1, 60, &lbl, text);
@@ -139,11 +161,11 @@ static void draw(void) {
 
     /* Bottom row (y 48..63): layer name left, modifiers right. */
     snprintf(text, sizeof(text), "%.8s", st.layer);
-    lv_canvas_draw_text(canvas, 1, 49, 68, &lbl, text);
+    draw_bold(1, 50, 68, &lbl, text);
 
     for (int i = 0; i < 4; i++) {
         bool on = ((st.mods >> i) & 1) || ((st.mods >> (i + 4)) & 1);
-        lv_canvas_draw_img(canvas, 70 + i * 14, 49, on ? mod_active[i] : mod_normal[i], &img);
+        draw_mod_box(70 + i * 14, 49, mod_letter[i], on);
     }
 }
 
