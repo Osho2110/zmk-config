@@ -9,10 +9,32 @@ config I2C
 config SSD1306
 	default y
 
+config FINE40_SCREEN
+	bool "fine40 custom status screen"
+	default y
+	depends on ZMK_DISPLAY
+	select LV_USE_LABEL
+	select LV_USE_IMG
+	select LV_USE_CANVAS
+
+choice ZMK_DISPLAY_STATUS_SCREEN
+	default ZMK_DISPLAY_STATUS_SCREEN_CUSTOM
+endchoice
+
+choice ZMK_DISPLAY_WORK_QUEUE
+	default ZMK_DISPLAY_WORK_QUEUE_DEDICATED
+endchoice
+
+config ZMK_DISPLAY_DEDICATED_THREAD_STACK_SIZE
+	default 2560
+
 if LVGL
 
 config LV_Z_VDB_SIZE
 	default 64
+
+config LV_Z_MEM_POOL_SIZE
+	default 4096
 
 config LV_DPI_DEF
 	default 148
