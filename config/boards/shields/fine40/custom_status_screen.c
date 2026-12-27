@@ -112,7 +112,49 @@ static void draw_battery(int x, int y) {
     }
 }
 
+static void test_pattern(void) {
+    lv_canvas_fill_bg(canvas, COL_BG, LV_OPA_COVER);
+    for (int y = 0; y < SCR_H; y++) {
+        for (int x = 0; x < 64; x++) {
+            bool on = false;
+            switch ((y / 8) % 4) {
+            case 0:
+                on = true;
+                break;
+            case 1:
+                on = ((x + y) % 2) == 0;
+                break;
+            case 2:
+                on = (x % 2) == 0;
+                break;
+            case 3:
+                on = (y % 2) == 0;
+                break;
+            }
+            if (on) {
+                cbuf[y * SCR_W + x] = COL_FG;
+            }
+        }
+    }
+    lv_draw_label_dsc_t l;
+    lv_draw_label_dsc_init(&l);
+    l.color = COL_FG;
+    l.font = &pixel_operator_mono_16;
+    l.align = LV_TEXT_ALIGN_LEFT;
+    lv_canvas_draw_text(canvas, 68, 0, 60, &l, "BASE 0");
+    lv_canvas_draw_text(canvas, 68, 24, 60, &l, "BASE 24");
+    lv_canvas_draw_text(canvas, 68, 48, 60, &l, "BASE 48");
+    lv_obj_invalidate(canvas);
+}
+
 static void draw(void) {
+    if (canvas == NULL) {
+        return;
+    }
+    test_pattern();
+}
+
+static void __attribute__((unused)) draw_real(void) {
     if (canvas == NULL) {
         return;
     }
