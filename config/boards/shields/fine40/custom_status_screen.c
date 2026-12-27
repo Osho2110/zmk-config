@@ -23,31 +23,22 @@ LOG_MODULE_DECLARE(zmk, CONFIG_ZMK_LOG_LEVEL);
 #include <zmk/events/ble_active_profile_changed.h>
 #include <zmk/events/endpoint_changed.h>
 #include <zmk/events/keycode_state_changed.h>
-#include <zmk/events/layer_state_changed.h>
 #include <zmk/events/usb_conn_state_changed.h>
 #include <zmk/events/wpm_state_changed.h>
 #include <zmk/hid.h>
-#include <zmk/keymap.h>
 #include <zmk/usb.h>
 #include <zmk/wpm.h>
 
 #include "fonts.h"
 
-#define SCR_W 128
-#define SCR_H 64
+#include "shapes.h"
 
-/* Same colour convention as the nice_oled module: black draws a lit pixel. */
+#define SCR_W 128
+#define SCR_H 48 /* rows 48..63 of this panel are unreliable, so stay above them */
+
+/* Black draws a lit pixel (same convention as the nice_oled module). */
 #define COL_BG lv_color_white()
 #define COL_FG lv_color_black()
-
-LV_IMG_DECLARE(bt);
-LV_IMG_DECLARE(bt_no_signal);
-LV_IMG_DECLARE(bt_unbonded);
-LV_IMG_DECLARE(usb);
-LV_IMG_DECLARE(bolt);
-LV_IMG_DECLARE(static_image);
-
-static const char mod_letter[4] = {'C', 'S', 'A', 'G'};
 
 struct f40_state {
     enum zmk_transport transport;
@@ -56,7 +47,6 @@ struct f40_state {
     bool bonded;
     uint8_t battery;
     bool usb_power;
-    char layer[12];
     int wpm;
     uint8_t mods;
 };
@@ -65,50 +55,81 @@ static struct f40_state st;
 static lv_color_t cbuf[SCR_W * SCR_H];
 static lv_obj_t *canvas;
 
-/* Draw text twice, 1px apart, to get 2px strokes (reads better on the OLED). */
-static void draw_bold(int x, int y, int max_w, lv_draw_label_dsc_t *dsc, const char *txt) {
-    lv_canvas_draw_text(canvas, x, y, max_w, dsc, txt);
-    lv_canvas_draw_text(canvas, x + 1, y, max_w, dsc, txt);
+static void px(int x, int y, bool on) {
+    if (x < 0 || y < 0 || x >= SCR_W || y >= SCR_H) {
+        return;
+    }
+    cbuf[y * SCR_W + x] = on ? COL_FG : COL_BG;
 }
 
-static void draw_mod_box(int x, int y, char letter, bool on) {
-    lv_draw_rect_dsc_t fg, bg;
-    lv_draw_rect_dsc_init(&fg);
-    fg.bg_color = COL_FG;
-    lv_draw_rect_dsc_init(&bg);
-    bg.bg_color = COL_BG;
-
-    lv_canvas_draw_rect(canvas, x, y, 13, 14, &fg);
-    if (!on) {
-        lv_canvas_draw_rect(canvas, x + 1, y + 1, 11, 12, &bg);
+static void px_toggle(int x, int y) {
+    if (x < 0 || y < 0 || x >= SCR_W || y >= SCR_H) {
+        return;
     }
+    lv_color_t *p = &cbuf[y * SCR_W + x];
+    bool lit = (p->full == COL_FG.full);
+    *p = lit ? COL_BG : COL_FG;
+}
 
-    lv_draw_label_dsc_t l;
-    lv_draw_label_dsc_init(&l);
-    l.color = on ? COL_BG : COL_FG;
-    l.font = &pixel_operator_mono_16;
-    l.align = LV_TEXT_ALIGN_LEFT;
-    char t[2] = {letter, '\0'};
-    draw_bold(x + 3, y + 1, 10, &l, t);
+static void rect(int x, int y, int w, int h, bool on) {
+    for (int j = 0; j < h; j++) {
+        for (int i = 0; i < w; i++) {
+            px(x + i, y + j, on);
+        }
+    }
+}
+
+/* mode 0: draw lit pixels, 1: erase (knock out), 2: toggle.
+ * scale: integer pixel multiplier. dither: only every other pixel. */
+static void blit(const char *const *rows, int h, int w, int x, int y, int scale, int mode,
+                 bool dither) {
+    for (int j = 0; j < h; j++) {
+        for (int i = 0; i < w; i++) {
+            if (rows[j][i] != '#') {
+                continue;
+            }
+            for (int sy = 0; sy < scale; sy++) {
+                for (int sx = 0; sx < scale; sx++) {
+                    int xx = x + i * scale + sx;
+                    int yy = y + j * scale + sy;
+                    if (dither && ((xx + yy) & 1)) {
+                        continue;
+                    }
+                    if (mode == 2) {
+                        px_toggle(xx, yy);
+                    } else {
+                        px(xx, yy, mode == 0);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/* One modifier cell: outline with symbol, or solid box with knocked-out symbol when held. */
+static void mod_cell(int x, int y, const char *const *rows, int h, int w, bool held) {
+    const int cw = 22, ch = 18;
+    rect(x, y, cw, ch, true);
+    if (!held) {
+        rect(x + 1, y + 1, cw - 2, ch - 2, false);
+    }
+    blit(rows, h, w, x + (cw - w) / 2, y + (ch - h) / 2, 1, held ? 1 : 0, false);
 }
 
 static void draw_battery(int x, int y) {
-    lv_draw_rect_dsc_t fg, bg;
-    lv_draw_rect_dsc_init(&fg);
-    fg.bg_color = COL_FG;
-    lv_draw_rect_dsc_init(&bg);
-    bg.bg_color = COL_BG;
-
-    lv_canvas_draw_rect(canvas, x, y, 22, 10, &fg);
-    lv_canvas_draw_rect(canvas, x + 1, y + 1, 20, 8, &bg);
-    lv_canvas_draw_rect(canvas, x + 22, y + 3, 2, 4, &fg);
-
-    int bars = (st.battery + 12) / 25;
-    if (bars > 4) {
-        bars = 4;
+    rect(x, y, 26, 12, true);
+    rect(x + 1, y + 1, 24, 10, false);
+    rect(x + 26, y + 4, 2, 4, true);
+    int fill = (22 * st.battery + 50) / 100;
+    if (fill > 22) {
+        fill = 22;
     }
-    for (int i = 0; i < bars; i++) {
-        lv_canvas_draw_rect(canvas, x + 3 + i * 4, y + 2, 3, 6, &fg);
+    if (st.battery > 0 && fill < 1) {
+        fill = 1;
+    }
+    rect(x + 2, y + 2, fill, 8, true);
+    if (st.usb_power) {
+        blit(sh_bolt, SH_BOLT_H, SH_BOLT_W, x + 10, y + 1, 1, 2, false);
     }
 }
 
@@ -117,56 +138,53 @@ static void draw(void) {
         return;
     }
 
-    lv_draw_img_dsc_t img;
-    lv_draw_img_dsc_init(&img);
+    lv_canvas_fill_bg(canvas, COL_BG, LV_OPA_COVER);
 
     lv_draw_label_dsc_t lbl;
     lv_draw_label_dsc_init(&lbl);
     lbl.color = COL_FG;
-    lbl.font = &pixel_operator_mono_16;
     lbl.align = LV_TEXT_ALIGN_LEFT;
 
-    lv_canvas_fill_bg(canvas, COL_BG, LV_OPA_COVER);
-
-    /* Top row (y 0..15): output icon, profile number, WPM, battery. */
-    int icon_w;
+    /* Left column: big connection icon, slot number as superscript. */
     if (st.transport == ZMK_TRANSPORT_USB) {
-        lv_canvas_draw_img(canvas, 0, 2, &usb, &img);
-        icon_w = usb.header.w;
-    } else if (!st.bonded) {
-        lv_canvas_draw_img(canvas, 0, 0, &bt_unbonded, &img);
-        icon_w = bt_unbonded.header.w;
-    } else if (st.connected) {
-        lv_canvas_draw_img(canvas, 0, 0, &bt, &img);
-        icon_w = bt.header.w;
+        blit(sh_usb, SH_USB_H, SH_USB_W, 0, 12, 2, 0, false);
     } else {
-        lv_canvas_draw_img(canvas, 0, 0, &bt_no_signal, &img);
-        icon_w = bt_no_signal.header.w;
+        if (!st.bonded) {
+            blit(sh_bt, SH_BT_H, SH_BT_W, 0, 10, 2, 0, true);
+        } else if (st.connected) {
+            blit(sh_bt, SH_BT_H, SH_BT_W, 0, 10, 2, 0, false);
+        } else {
+            blit(sh_bt_no_signal, SH_BT_NO_SIGNAL_H, SH_BT_NO_SIGNAL_W, 0, 10, 2, 0, false);
+        }
+        char d[4];
+        snprintf(d, sizeof(d), "%d", st.profile + 1);
+        lbl.font = &pixel_operator_mono_16;
+        lv_canvas_draw_text(canvas, 28, 0, 12, &lbl, d);
     }
 
-    char text[16];
-    snprintf(text, sizeof(text), "%d", st.profile + 1);
-    lv_canvas_draw_text(canvas, icon_w + 3, 1, 12, &lbl, text);
+    /* Middle column: 2x2 modifier grid. */
+    bool ctrl = (st.mods & 0x11) != 0, shift = (st.mods & 0x22) != 0;
+    bool alt = (st.mods & 0x44) != 0, gui = (st.mods & 0x88) != 0;
+    mod_cell(44, 4, sh_ctrl, SH_CTRL_H, SH_CTRL_W, ctrl);
+    mod_cell(70, 4, sh_shift, SH_SHIFT_H, SH_SHIFT_W, shift);
+    mod_cell(44, 26, sh_alt, SH_ALT_H, SH_ALT_W, alt);
+    mod_cell(70, 26, sh_gui, SH_GUI_H, SH_GUI_W, gui);
 
-    snprintf(text, sizeof(text), "%3d WPM", st.wpm > 999 ? 999 : st.wpm);
-    lv_canvas_draw_text(canvas, 40, 1, 60, &lbl, text);
+    /* Right column: battery, WPM. */
+    draw_battery(100, 2);
 
-    if (st.usb_power) {
-        lv_canvas_draw_img(canvas, 97, 3, &bolt, &img);
-    }
-    draw_battery(104, 3);
+    char text[8];
+    int wpm = st.wpm > 999 ? 999 : st.wpm;
+    snprintf(text, sizeof(text), "%d", wpm);
+    const lv_font_t *f = wpm >= 100 ? &pixel_operator_mono_16 : &pixel_operator_mono_22;
+    int adv = wpm >= 100 ? 8 : 11;
+    int tw = strlen(text) * adv;
+    lbl.font = f;
+    lv_canvas_draw_text(canvas, SCR_W - tw, wpm >= 100 ? 20 : 18, tw + 2, &lbl, text);
+    lbl.font = &pixel_operator_mono_12;
+    lv_canvas_draw_text(canvas, SCR_W - 18, 36, 20, &lbl, "WPM");
 
-    /* Middle strip (y 16..47): static 128x32 image. */
-    lv_canvas_draw_img(canvas, 0, 16, &static_image, &img);
-
-    /* Bottom row (y 48..63): layer name left, modifiers right. */
-    snprintf(text, sizeof(text), "%.8s", st.layer);
-    draw_bold(1, 50, 68, &lbl, text);
-
-    for (int i = 0; i < 4; i++) {
-        bool on = ((st.mods >> i) & 1) || ((st.mods >> (i + 4)) & 1);
-        draw_mod_box(70 + i * 14, 49, mod_letter[i], on);
-    }
+    lv_obj_invalidate(canvas);
 }
 
 /* ---- Output / profile ---- */
@@ -233,36 +251,6 @@ ZMK_SUBSCRIPTION(f40_battery, zmk_battery_state_changed);
 ZMK_SUBSCRIPTION(f40_battery, zmk_usb_conn_state_changed);
 #endif
 
-/* ---- Layer ---- */
-struct f40_layer_state {
-    uint8_t index;
-    const char *label;
-};
-
-static void layer_cb(struct f40_layer_state s) {
-    if (s.label == NULL || s.label[0] == '\0') {
-        snprintf(st.layer, sizeof(st.layer), "LAYER %d", s.index);
-    } else {
-        strncpy(st.layer, s.label, sizeof(st.layer) - 1);
-        st.layer[sizeof(st.layer) - 1] = '\0';
-        for (int i = 0; st.layer[i] != '\0'; i++) {
-            st.layer[i] = toupper((unsigned char)st.layer[i]);
-        }
-    }
-    draw();
-}
-
-static struct f40_layer_state layer_get_state(const zmk_event_t *eh) {
-    uint8_t index = zmk_keymap_highest_layer_active();
-    return (struct f40_layer_state){
-        .index = index,
-        .label = zmk_keymap_layer_name(zmk_keymap_layer_index_to_id(index)),
-    };
-}
-
-ZMK_DISPLAY_WIDGET_LISTENER(f40_layer, struct f40_layer_state, layer_cb, layer_get_state)
-ZMK_SUBSCRIPTION(f40_layer, zmk_layer_state_changed);
-
 /* ---- WPM ---- */
 struct f40_wpm_state {
     int wpm;
@@ -308,7 +296,6 @@ lv_obj_t *zmk_display_status_screen() {
 
     f40_output_init();
     f40_battery_init();
-    f40_layer_init();
     f40_wpm_init();
     f40_mods_init();
 
