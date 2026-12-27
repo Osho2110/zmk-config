@@ -31,7 +31,7 @@ config ZMK_DISPLAY_DEDICATED_THREAD_STACK_SIZE
 if LVGL
 
 config LV_Z_VDB_SIZE
-	default 64
+	default 100
 
 config LV_Z_MEM_POOL_SIZE
 	default 4096
